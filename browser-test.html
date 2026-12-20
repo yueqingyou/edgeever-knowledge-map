@@ -17,6 +17,7 @@ section#native svg{margin-top:49px;width:100%;height:98px}
 <div><span id="result">验证中…</span> <button id="theme">切换主题</button> <button id="open">浏览图谱</button> <button id="dispose">停用插件</button></div>
 <output id="nav">尚未跳转</output>
 <section id="native">
+<div class="edgeever-diagram-scroller"><div class="x6-graph-scroller-content">
 <div class="edgeever-diagram-canvas" data-diagram-kind="mind-map" data-diagram-appearance="light">
 <svg viewBox="0 0 360 95">
 <g class="x6-node" data-cell-id="a" role="group"><rect width="105" height="40" rx="9"/><text x="12" y="26">随笔</text></g>
@@ -24,6 +25,7 @@ section#native svg{margin-top:49px;width:100%;height:98px}
 <g class="x6-node" data-cell-id="broken" transform="translate(250,0)"><rect width="105" height="40" rx="9"/><text x="12" y="26">失效目标</text></g>
 </svg>
 </div>
+</div></div>
 </section>
 <div id="panel"></div><div id="map"></div><div id="connections"></div>
 <script type="module">
@@ -105,6 +107,7 @@ async function run(){
     pointerId:id,isPrimary:id===2,bubbles:true,cancelable:true,clientX:x,button:0,
   }));
   check(native.querySelectorAll("[data-kg-link]").length===2,"节点绑定");
+  check(get(".kg-native-tools").parentElement===get("#native"),"工具栏不随画布滚动");
   check(!get("#connections b") && get("#connections").textContent.includes("<b>"),"文本转义");
   check(fire(z,"pointerdown"),"未绑定节点");
   check(!fire(a,"pointerdown"),"拦截阅读拖动");
@@ -135,6 +138,12 @@ async function run(){
   const search=get(".kg-search");
   search.value="essay";search.dispatchEvent(new Event("input"));
   check(get("#panel").querySelectorAll(".kg-node").length===1,"面板过滤");
+  search.focus();
+  emit("workspace.synced");
+  await frame();
+  check(get("#map .kg-count").getAttribute("aria-expanded")==="true","同步时保留展开的分支");
+  check(get(".kg-search").value==="essay" && get("#panel").querySelectorAll(".kg-node").length===1 &&
+    document.activeElement===get(".kg-search"),"同步时保留搜索与焦点");
   closePanel();
   const fresh=z.cloneNode(true);
   fresh.setAttribute("data-cell-id","b");

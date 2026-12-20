@@ -1,7 +1,8 @@
 // EdgeEver API v2。分发包不包含任何工作区的实际节点或笔记标识。
 const TAG = "图谱导航";
 const PANEL = "explore";
-const CANVAS = '.edgeever-diagram-canvas[data-diagram-kind="mind-map"]';
+const VIEWPORT = ".edgeever-diagram-scroller";
+const CANVAS = VIEWPORT + ' .edgeever-diagram-canvas[data-diagram-kind="mind-map"]';
 const CELL = ".x6-node[data-cell-id]";
 const noteId = (id) => typeof id === "string" && /^memo_[a-z0-9_-]{1,150}$/i.test(id);
 const text = (value) => typeof value === "string" && value.trim().length > 0;
@@ -140,7 +141,7 @@ function target(node, go, cls) {
 }
 
 // 所有按钮使用文本节点。笔记中的标题、说明和搜索内容都不作为 HTML 解释。
-function groupView(parent, root, go, compact) {
+function groupView(parent, root, go, compact, expansion) {
   parent.replaceChildren();
   if (!root) {
     message(parent, "没有匹配的节点。换一个关键词试试。");
@@ -153,9 +154,14 @@ function groupView(parent, root, go, compact) {
     const head = element("div", "kg-topic");
     head.append(target(branch, go, "kg-path"));
     const sub = element("div", "kg-leaves");
-    sub.hidden = compact || !branch.children.length;
+    const expanded = expansion.get(branch.id) ?? !compact;
+    sub.hidden = !expanded || !branch.children.length;
     if (branch.children.length) {
-      const toggle = action("", () => { sub.hidden = !sub.hidden; syncToggle(); }, "kg-count");
+      const toggle = action("", () => {
+        sub.hidden = !sub.hidden;
+        expansion.set(branch.id, !sub.hidden);
+        syncToggle();
+      }, "kg-count");
       const syncToggle = () => {
         toggle.textContent = branch.children.length + (sub.hidden ? " 篇 ＋" : " 篇 −");
         toggle.setAttribute("aria-expanded", String(!sub.hidden));
@@ -206,10 +212,13 @@ export function isTap(start, end) {
     Math.hypot(end.clientX - start.clientX, end.clientY - start.clientY) <= 6;
 }
 
-export function bindCanvas(canvas, tree, go, showPanel, mode = { reading: true }) {
+function bindCanvas(canvas, viewport, tree, go, showPanel, mode) {
   const events = new AbortController();
   const signal = events.signal;
   const controls = element("div", "kg-native-tools");
+  controls.setAttribute("role", "group");
+  controls.setAttribute("aria-label", "图谱操作");
+  const help = element("span", "kg-help");
   const decorated = new Map();
   let down = null;
   const stillHere = () => canvas.isConnected && routeNote(location.pathname) === tree.atlas.diagram;
@@ -219,8 +228,9 @@ export function bindCanvas(canvas, tree, go, showPanel, mode = { reading: true }
     refresh();
   }, "kg-switch");
   const explore = action("浏览全部", () => showPanel(tree.atlas.diagram), "kg-explore");
-  controls.append(explore, change);
-  canvas.after(controls);
+  controls.append(help, explore, change);
+  // X6会把画布放进尺寸超过视口的可滚动内容层。操作栏固定在滚动区域之外。
+  viewport.after(controls);
   const match = target => {
     if (!mode.reading || !stillHere() || !(target instanceof Element)) return null;
     const cell = target.closest(CELL);
@@ -238,6 +248,7 @@ export function bindCanvas(canvas, tree, go, showPanel, mode = { reading: true }
   }
   function refresh() {
     controls.dataset.kgTheme = canvas.dataset.diagramAppearance;
+    help.textContent = mode.reading ? "点节点打开笔记" : "正在编辑原图";
     change.textContent = mode.reading ? "编辑原图" : "返回阅读";
     change.setAttribute("aria-label", change.textContent);
     controls.dataset.mode = mode.reading ? "read" : "edit";
@@ -348,22 +359,25 @@ function installCanvasReader(load, go, showPanel, report) {
     frame = 0;
     const id = routeNote(location.pathname);
     const canvas = id && document.querySelector(CANVAS);
-    if (current && current.id === id && current.canvas === canvas) return;
+    const viewport = canvas?.closest(VIEWPORT);
+    if (current && current.id === id && current.canvas === canvas && current.viewport === viewport) return;
     clear();
     if (mode?.id !== id) mode = { id, reading: true };
-    if (!canvas || closed) return;
-    const request = { id, canvas };
+    if (!viewport || closed) return;
+    const request = { id, canvas, viewport };
     current = request;
     void load(id).then(tree => {
-      if (current !== request || closed || !tree || !canvas.isConnected || routeNote(location.pathname) !== id) return;
-      detach = bindCanvas(canvas, tree, go, showPanel, mode);
+      if (current !== request || closed || !tree || !viewport.isConnected ||
+        !viewport.contains(canvas) || routeNote(location.pathname) !== id) return;
+      detach = bindCanvas(canvas, viewport, tree, go, showPanel, mode);
     }).catch(() => {
       if (current === request) report("导图链接暂时无法加载。可在知识图谱中刷新。");
     });
   }
   const schedule = () => { if (!frame && !closed) frame = requestAnimationFrame(update); };
   const observer = new MutationObserver(records => {
-    if (current && (!current.canvas.isConnected || routeNote(location.pathname) !== current.id)) {
+    if (current && (!current.viewport.isConnected || !current.viewport.contains(current.canvas) ||
+      routeNote(location.pathname) !== current.id)) {
       schedule();
       return;
     }
@@ -392,8 +406,10 @@ function installCanvasReader(load, go, showPanel, report) {
   };
 }
 
-function renderTree(container, tree, go, showPanel, compact, refresh) {
+function renderTree(container, tree, go, showPanel, view, refresh) {
   const { root, atlas } = tree;
+  const compact = !refresh;
+  const restoreFocus = container.querySelector(".kg-search") === document.activeElement;
   const top = element("div", "kg-top");
   const headline = compact ? element("div", "kg-title", atlas.name)
     : target(root, go, "kg-title kg-root-link");
@@ -407,13 +423,18 @@ function renderTree(container, tree, go, showPanel, compact, refresh) {
   if (!compact) {
     const search = element("input", "kg-search");
     search.type = "search";
+    search.value = view.query;
     search.placeholder = "搜索专题或笔记";
     search.setAttribute("aria-label", search.placeholder);
-    search.addEventListener("input", () => groupView(body, searchTree(root, search.value), go, false));
+    search.addEventListener("input", () => {
+      view.query = search.value;
+      groupView(body, searchTree(root, view.query), go, false, view.expansion);
+    });
     container.append(search);
+    if (restoreFocus) search.focus({ preventScroll: true });
   }
   container.append(body);
-  groupView(body, root, go, compact);
+  groupView(body, searchTree(root, view.query), go, compact, view.expansion);
   if (!root.children.length) message(body, "这张导图还没有分支。");
 }
 
@@ -422,6 +443,8 @@ export default {
     const life = new AbortController();
     const { signal } = life;
     const watchers = new Set();
+    // 仅在此客户端的本次运行内保留展开状态。不将阅读进度或查询写回笔记。
+    const expansions = new Map();
     let catalogs;
     let navigation;
     let busy = false;
@@ -501,7 +524,10 @@ export default {
       mount(container, embed) {
         return mount(container, async (root, active) => {
           const tree = await connect(readAtlas(embed.data));
-          if (active()) renderTree(root, tree, go, showPanel, true);
+          if (!active()) return;
+          const id = tree.atlas.diagram;
+          if (!expansions.has(id)) expansions.set(id, new Map());
+          renderTree(root, tree, go, showPanel, { query: "", expansion: expansions.get(id) });
         }, true);
       },
     });
@@ -518,6 +544,7 @@ export default {
       mount(container, panel) {
         panel.shell.set({ header: { title: "知识图谱", description: null } });
         let chosen = panel.state?.diagram;
+        const view = { query: "", expansion: new Map() };
         return mount(container, async (root, active) => {
           const all = await inventory();
           if (!active()) return;
@@ -527,9 +554,14 @@ export default {
             return;
           }
           if (!all.has(chosen)) chosen = all.keys().next().value;
+          if (view.diagram !== chosen) {
+            view.diagram = chosen;
+            view.query = "";
+            view.expansion.clear();
+          }
           const tree = await connect(all.get(chosen));
           if (!active()) return;
-          renderTree(root, tree, go, showPanel, false, invalidate);
+          renderTree(root, tree, go, showPanel, view, invalidate);
           if (all.size > 1) {
             const select = element("select", "kg-choose");
             select.setAttribute("aria-label", "选择图谱");
@@ -567,6 +599,7 @@ export default {
       removeLinks();
       removeAtlas();
       watchers.clear();
+      expansions.clear();
       catalogs = null;
     };
   },
@@ -809,6 +842,17 @@ const STYLES = `
   box-shadow: 0 3px 10px rgb(0 0 0 / .08);
 }
 .kg-native-tools button { padding: 7px 11px; font-size: 13px; font-weight: 550; min-height: 34px; }
+.kg-native-tools .kg-help {
+  align-self: center;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--kg-dim);
+  border-right: 1px solid var(--kg-border);
+}
+@media (max-width: 620px) {
+  .kg-native-tools { top: 7px; right: 7px; }
+  .kg-native-tools .kg-help { display: none; }
+}
 .kg-native-tools .kg-switch { color: var(--kg-color); background: var(--kg-soft); }
 .edgeever-diagram-canvas .x6-node[data-kg-link],
 .edgeever-diagram-canvas .x6-node[data-kg-link] * { cursor: pointer !important; }
