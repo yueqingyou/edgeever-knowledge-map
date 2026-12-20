@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>图谱交互验证</title>
+<style>
+body{font:16px/1.5 system-ui;margin:16px auto;padding:0 10px;max-width:920px}
+body.dark{color:#f4f8f9;background:#171e24}
+section#native{position:relative;border:1px solid #89959d;border-radius:9px;height:148px}
+section#native svg{margin-top:49px;width:100%;height:98px}
+.x6-node rect{fill:#087365}
+.x6-node text{fill:#fff}
+#result{font-weight:650}
+#panel:empty{display:none}
+</style>
+<body>
+<div><span id="result">验证中…</span> <button id="theme">切换主题</button> <button id="open">浏览图谱</button> <button id="dispose">停用插件</button></div>
+<output id="nav">尚未跳转</output>
+<section id="native">
+<div class="edgeever-diagram-canvas" data-diagram-kind="mind-map" data-diagram-appearance="light">
+<svg viewBox="0 0 360 95">
+<g class="x6-node" data-cell-id="a" role="group"><rect width="105" height="40" rx="9"/><text x="12" y="26">随笔</text></g>
+<g class="x6-node" data-cell-id="z" transform="translate(125,0)"><rect width="105" height="40" rx="9"/><text x="12" y="26">未绑定</text></g>
+<g class="x6-node" data-cell-id="broken" transform="translate(250,0)"><rect width="105" height="40" rx="9"/><text x="12" y="26">失效目标</text></g>
+</svg>
+</div>
+</section>
+<div id="panel"></div><div id="map"></div><div id="connections"></div>
+<script type="module">
+import plugin from "./main.js";
+const get = sel => document.querySelector(sel);
+const native = get(".edgeever-diagram-canvas");
+const data = {v:1,diagram:"memo_demo",name:"阅读路线",bindings:[
+  {node:"root",to:"memo_intro"},{node:"a",to:"memo_essay",hint:"从问题出发"},
+  {node:"b",to:"memo_book"},{node:"c",to:"memo_novel"},{node:"broken",to:"memo_missing"},
+]};
+const graph = {kind:"mind-map",nodes:[
+  {id:"root",label:"阅读路线"},{id:"a",parentId:"root",label:"随笔"},
+  {id:"b",parentId:"a",label:"如何写好 Essay？"},{id:"z",parentId:"a",label:"未绑定"},
+  {id:"c",parentId:"root",label:"小说"},{id:"broken",parentId:"c",label:"失效目标"},
+]};
+const related = {v:1,center:"叙事视角",edges:[
+  {label:"人物与情节",why:"换个角度看",to:"memo_book"},
+  {label:"第一人称",why:"比较两篇随笔",to:"memo_essay"},
+  {label:"<b>阅读</b>",why:"检查原文",to:"memo_intro"},
+]};
+const listeners = new Map(), renders = new Map(), opened = [], notices = [];
+const register = view => { renders.set(view.type || view.id,view); return () => renders.delete(view.type || view.id); };
+const emit = name => { for (const cb of listeners.get(name) || []) cb({changed:1}); };
+let theme = "light", closePanel;
+const openPanel = (id,options={}) => {
+  closePanel?.();
+  closePanel = renders.get(id).mount(get("#panel"), {state:options.state,shell:{set(){}}});
+};
+const ctx = {
+  pluginId:"org.edgeevermaps.knowledge",
+  notes:{
+    async query(){return {notes:[{kind:"text",id:"memo_intro"}],nextOffset:null};},
+    async get(){return {contentJson:{content:[{type:"edgeeverPluginEmbed",attrs:{
+      pluginId:ctx.pluginId,type:"atlas",dataJson:JSON.stringify(data)}}]}};},
+  },
+  events:{on(name,cb){
+    if (!listeners.has(name)) listeners.set(name,new Set());
+    listeners.get(name).add(cb);
+    return () => listeners.get(name).delete(cb);
+  }},
+  diagrams:{async get(){return {diagram:graph};}},
+  editor:{embeds:{register}},
+  ui:{
+    showNotice(message){notices.push(message);get("#nav").textContent=message;},
+    async openNote(id){
+      if (id === "memo_missing") throw new Error("目标已移入回收站");
+      opened.push(id);
+      get("#nav").textContent="已打开 "+id;
+    },
+    theme:{get:()=>({appearance:theme})},
+    panels:{register,open:openPanel},
+    sidebar:{registerItem(item){
+      get("#open").onclick=item.onClick;
+      return {dispose(){get("#open").onclick=null;}};
+    }},
+  },
+};
+function start(){
+  const stop=plugin.activate(ctx);
+  const removeMap=renders.get("atlas").mount(get("#map"),{data});
+  const removeLinks=renders.get("connections").mount(get("#connections"),{data:related});
+  return () => {closePanel?.();removeMap();removeLinks();stop();};
+}
+get("#theme").onclick=()=>{
+  theme=theme==="dark"?"light":"dark";
+  native.dataset.diagramAppearance=theme;
+  document.body.classList.toggle("dark",theme==="dark");
+  emit("theme.changed");
+};
+const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+let count=0;
+function check(value, label){if(!value)throw new Error(label);count++;}
+async function run(){
+  history.replaceState(null,"","/notes/memo_demo");
+  const dispose=start();
+  await frame();
+  const a=get('[data-cell-id="a"]'), z=get('[data-cell-id="z"]'), broken=get('[data-cell-id="broken"]');
+  const fire=(node,type,x=0,id=2)=>node.dispatchEvent(new PointerEvent(type,{
+    pointerId:id,isPrimary:id===2,bubbles:true,cancelable:true,clientX:x,button:0,
+  }));
+  check(native.querySelectorAll("[data-kg-link]").length===2,"节点绑定");
+  check(!get("#connections b") && get("#connections").textContent.includes("<b>"),"文本转义");
+  check(fire(z,"pointerdown"),"未绑定节点");
+  check(!fire(a,"pointerdown"),"拦截阅读拖动");
+  fire(a,"pointermove",18);fire(a,"pointermove",1);fire(a,"pointerup",1);
+  fire(a,"pointerdown");fire(a,"pointercancel");fire(a,"pointerup");
+  fire(a,"pointerdown");fire(broken,"pointerup");
+  fire(a,"pointerdown");fire(a,"pointerdown",0,3);fire(a,"pointerup");
+  check(opened.length===0,"取消、换节点、多指与拖出后移回");
+  fire(a,"pointerdown");fire(a,"pointerup");
+  await frame();
+  check(opened.length===1 && opened[0]==="memo_essay","点击打开");
+  a.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
+  await frame();
+  check(opened.length===2,"键盘打开");
+  fire(broken,"pointerdown");fire(broken,"pointerup");
+  await frame();
+  check(notices.length===1 && opened.length===2,"失效目标不跳转");
+  get(".kg-switch").click();
+  check(!a.hasAttribute("tabindex") && a.getAttribute("role")==="group" && fire(a,"pointerdown"),"恢复编辑");
+  emit("workspace.synced");
+  await frame();
+  check(get(".kg-switch").textContent==="返回阅读" && !a.hasAttribute("data-kg-link"),"同步时保留编辑状态");
+  get(".kg-switch").click();
+  get(".kg-count").click();
+  check(get("#map .kg-count").getAttribute("aria-expanded")==="true","分支展开");
+  get("#open").click();
+  await frame();
+  const search=get(".kg-search");
+  search.value="essay";search.dispatchEvent(new Event("input"));
+  check(get("#panel").querySelectorAll(".kg-node").length===1,"面板过滤");
+  closePanel();
+  const fresh=z.cloneNode(true);
+  fresh.setAttribute("data-cell-id","b");
+  native.querySelector("svg").append(fresh);
+  await frame();
+  check(fresh.hasAttribute("data-kg-link"),"画布重绘");
+  fresh.remove();
+  history.replaceState(null,"","/notes/memo_unrelated");
+  check(fire(a,"pointerdown"),"跨页不串图");
+  dispose();
+  check(!a.hasAttribute("data-kg-link") && a.getAttribute("role")==="group" &&
+    !document.querySelector(".kg-native-tools, .ee-kg, style[data-edgeever-plugin-style]") &&
+    Array.from(listeners.values()).every(set => !set.size) && renders.size===0,"停用清理");
+  history.replaceState(null,"","/notes/memo_demo");
+  get("#dispose").onclick=start();
+  await frame();
+  check(document.querySelectorAll(".kg-native-tools").length===1,"重新启用");
+  get("#result").textContent=count+" 项交互检查通过";
+  get("#nav").textContent="可继续手动检查";
+}
+run().catch(error=>{get("#result").textContent="失败："+error.message;throw error;});
+</script>
+</body>
+</html>

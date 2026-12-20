@@ -1,0 +1,21 @@
+{
+  "type": "plugin",
+  "id": "org.edgeevermaps.knowledge",
+  "name": "知识图谱",
+  "version": "1.0.0",
+  "apiVersion": "2",
+  "settingsUi": "host",
+  "description": "点击导图节点或关联图中的问题打开笔记。可按主题浏览、搜索和返回原图。",
+  "entry": "./main.js",
+  "platforms": [
+    "web",
+    "desktop"
+  ],
+  "permissions": [
+    "notes:read",
+    "ui:navigation",
+    "ui:panels",
+    "ui:embeds",
+    "ui:notices"
+  ]
+}
